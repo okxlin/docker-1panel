@@ -1,0 +1,48 @@
+name: V2 emulation build
+
+on:
+  pull_request:
+    paths:
+      - "V2/**"
+      - ".github/scripts/initialization-diagnostic.py"
+      - ".github/workflows/v2-emulation-build.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Prepare bounded initialization diagnostics
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m py_compile .github/scripts/initialization-diagnostic.py
+          cp .github/scripts/initialization-diagnostic.py V2/diagnostic-init.py
+          python3 - <<'PY'
+          from pathlib import Path
+          source = Path("V2/Dockerfile-Global").read_text()
+          needle = "COPY ./initialize-databases.py /app/initialize-databases.py\n"
+          assert source.count(needle) == 1
+          source = source.replace(needle, needle + "COPY ./diagnostic-init.py /app/diagnostic-init.py\n")
+          source = source.replace("python3 /app/initialize-databases.py", "python3 /app/diagnostic-init.py")
+          Path("V2/Dockerfile-Global.diagnostic").write_text(source)
+          PY
+      - name: Build all five platforms without publishing
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker buildx build --pull --progress=plain \
+            --platform linux/amd64,linux/arm64,linux/arm/v7,linux/ppc64le,linux/s390x \
+            --build-arg PANELVER=v2.6.1 \
+            --file V2/Dockerfile-Global.diagnostic --output type=cacheonly V2
