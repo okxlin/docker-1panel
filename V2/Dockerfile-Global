@@ -60,7 +60,6 @@ COPY ./entrypoint.sh /usr/local/bin/entrypoint.sh
 COPY --chmod=755 ./service /usr/local/bin/service
 COPY --chmod=755 ./setup-ssh.py /usr/local/bin/setup-ssh.py
 COPY --chmod=755 ./backup-check /usr/local/bin/1panel-backup-check
-COPY ./initialize-databases.py /app/initialize-databases.py
 COPY ./supervisord.conf /etc/1panel/supervisord.conf
 
 RUN chmod +x /usr/local/bin/entrypoint.sh && \
@@ -90,7 +89,10 @@ RUN chmod +x /usr/local/bin/entrypoint.sh && \
     sed -i "s|ORIGINAL_VERSION=.*|ORIGINAL_VERSION=${PANELVER}|g" /app/1pctl && \
     sed -i "s|^PANEL_EDITION=.*|PANEL_EDITION=${PANEL_EDITION}|g" /app/1pctl && \
     chmod +x 1pctl && \
-    bash install-v2.override.sh
+    bash install-v2.override.sh && \
+    rm -rf /app/*
+
+COPY ./initialize-databases.py /app/initialize-databases.py
 
 # Give each platform an independent loopback for concurrent Core startup on port 10086.
 # Remove the build-time SSH identity and Agent IPC in this same layer. New data regenerates SSH keys at runtime.
