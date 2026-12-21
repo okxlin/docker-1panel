@@ -35,7 +35,7 @@ RUN apt_install_with_retry() { \
 } && \
     apt_install_with_retry \
     curl wget tar unzip zip git sudo gnupg sqlite3 tzdata openssh-client \
-    expect ca-certificates lsb-release && \
+    expect ca-certificates lsb-release python3 && \
     ln -snf /usr/share/zoneinfo/$TZ /etc/localtime && echo $TZ > /etc/timezone && \
     curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /tmp/docker.gpg.asc && \
     gpg --batch --show-keys --with-colons /tmp/docker.gpg.asc | awk -F: '$1 == "fpr" { print $10; exit }' | grep -qx "9DC858229FC7DD38854AE2D88D81803C0EBFCD88" && \
@@ -60,6 +60,7 @@ COPY ./entrypoint.sh /usr/local/bin/entrypoint.sh
 COPY --chmod=755 ./service /usr/local/bin/service
 COPY --chmod=755 ./setup-ssh.py /usr/local/bin/setup-ssh.py
 COPY --chmod=755 ./backup-check /usr/local/bin/1panel-backup-check
+COPY ./initialize-databases.py /app/initialize-databases.py
 COPY ./supervisord.conf /etc/1panel/supervisord.conf
 
 # Remove the build-time SSH identity and Agent IPC in this same layer. New data regenerates SSH keys at runtime.
@@ -94,8 +95,7 @@ RUN chmod +x /usr/local/bin/entrypoint.sh && \
     mkdir -p /opt/1panel/tmp /opt/1panel/db /opt/1panel/log && \
     mkdir -p /usr/share/1panel-default && \
     echo "Pre-generating database..." && \
-    (timeout 10s /usr/local/bin/1panel-core || true) && \
-    (timeout 5s /usr/local/bin/1panel-agent || true) && \
+    python3 /app/initialize-databases.py && \
     if [ -f /opt/1panel/db/core.db ] && [ -f /opt/1panel/db/agent.db ]; then \
     echo "Database generated successfully." && \
     sqlite3 /opt/1panel/db/agent.db \
