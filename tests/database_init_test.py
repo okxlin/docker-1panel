@@ -2,6 +2,7 @@
 """Exercise ordered V2 initialization with real SQLite and service listeners."""
 
 import importlib.util
+from contextlib import nullcontext
 import json
 import os
 from pathlib import Path
@@ -11,6 +12,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 
 
 TOOL = Path(__file__).resolve().parents[1] / "V2/initialize-databases.py"
@@ -52,6 +54,7 @@ with sqlite3.connect(dbdir / (name + ".db")) as db:
                 db.execute("INSERT INTO settings VALUES ('LocalSSHConn', 'fixture')")
 if name == "core" and not config.get("missing_marker"):
     marker.write_bytes(b"fixture marker")
+(root / (name + ".prepared")).write_text("database and marker phase completed")
 time.sleep(config.get("listener_delay", 0))
 listener = None
 if not config.get("missing_listener"):
@@ -94,10 +97,26 @@ class InitializationContracts(unittest.TestCase):
         return [sys.executable, str(self.producer), name, json.dumps(self.config | values)]
 
     def initialize(self, core=None, agent=None, **values):
-        return init.initialize(core or self.command("core"), agent or self.command("agent"),
-                               self.db, self.root / ".1panel", self.core_address,
-                               self.agent_address, timeout=values.get("timeout", 1.5),
-                               poll_interval=0.01)
+        original_wait = init.wait_for_service
+
+        def wait_prepared(name, process, *arguments, **options):
+            deadline = time.monotonic() + 5
+            while not (self.root / (name + ".prepared")).is_file():
+                status = process.poll()
+                if status is not None:
+                    raise AssertionError(name + " fixture exited before preparation (status " + str(status) + ")")
+                if time.monotonic() >= deadline:
+                    raise AssertionError(name + " fixture preparation timed out")
+                time.sleep(0.01)
+            return original_wait(name, process, *arguments, **options)
+
+        context = (patch.object(init, "wait_for_service", new=wait_prepared)
+                   if values.get("prepared_sync") else nullcontext())
+        with context:
+            return init.initialize(core or self.command("core"), agent or self.command("agent"),
+                                   self.db, self.root / ".1panel", self.core_address,
+                                   self.agent_address, timeout=values.get("timeout", 1.5),
+                                   poll_interval=0.01)
 
     def assert_children_stopped(self, expected=("core", "agent")):
         for name in expected:
@@ -145,19 +164,26 @@ class InitializationContracts(unittest.TestCase):
 
     def test_core_marker_is_required_and_agent_is_not_started(self):
         with self.assertRaisesRegex(init.InitializationError, "core initialization timed out.*marker"):
-            self.initialize(self.command("core", missing_marker=True), timeout=0.3)
+            self.initialize(self.command("core", missing_marker=True), timeout=0.3, prepared_sync=True)
         self.assertFalse((self.root / "agent.pid").exists())
         self.assert_children_stopped(("core",))
 
     def test_core_schema_is_required(self):
         with self.assertRaisesRegex(init.InitializationError, "core initialization timed out.*migrations"):
-            self.initialize(self.command("core", missing_schema=True), timeout=0.3)
+            self.initialize(self.command("core", missing_schema=True), timeout=0.3, prepared_sync=True)
         self.assertFalse((self.root / "agent.pid").exists())
         self.assert_children_stopped(("core",))
 
     def test_core_listener_is_required(self):
         with self.assertRaisesRegex(init.InitializationError, "core initialization timed out.*listener"):
-            self.initialize(self.command("core", missing_listener=True), timeout=0.3)
+            self.initialize(self.command("core", missing_listener=True), timeout=0.3, prepared_sync=True)
+        self.assertFalse((self.root / "agent.pid").exists())
+        self.assert_children_stopped(("core",))
+
+    def test_prepared_sync_separates_producer_startup_from_target_timeout(self):
+        with self.assertRaisesRegex(init.InitializationError, "core initialization timed out.*listener"):
+            self.initialize(self.command("core", delay=0.4, missing_listener=True),
+                            timeout=0.3, prepared_sync=True)
         self.assertFalse((self.root / "agent.pid").exists())
         self.assert_children_stopped(("core",))
 
@@ -169,7 +195,8 @@ class InitializationContracts(unittest.TestCase):
                 case.setUp()
                 try:
                     with self.assertRaisesRegex(init.InitializationError, "agent initialization timed out.*migrations"):
-                        case.initialize(agent=case.command("agent", **{value: True}), timeout=0.3)
+                        case.initialize(agent=case.command("agent", **{value: True}),
+                                        timeout=0.3, prepared_sync=True)
                     case.assert_children_stopped()
                 finally:
                     case.doCleanups()
@@ -177,7 +204,8 @@ class InitializationContracts(unittest.TestCase):
     def test_agent_socket_file_without_listener_is_not_ready(self):
         Path(self.agent_address).touch()
         with self.assertRaisesRegex(init.InitializationError, "agent initialization timed out.*listener"):
-            self.initialize(agent=self.command("agent", missing_listener=True), timeout=0.3)
+            self.initialize(agent=self.command("agent", missing_listener=True),
+                            timeout=0.3, prepared_sync=True)
         self.assert_children_stopped()
 
     def test_successful_exit_before_readiness_is_rejected(self):
