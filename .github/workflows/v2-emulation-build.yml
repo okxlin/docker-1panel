@@ -5,6 +5,7 @@ on:
     paths:
       - "V2/**"
       - ".github/scripts/initialization-diagnostic.py"
+      - ".github/scripts/initialization-diagnostic-test.py"
       - ".github/workflows/v2-emulation-build.yml"
 
 permissions:
@@ -28,6 +29,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 -m py_compile .github/scripts/initialization-diagnostic.py
+          python3 -B .github/scripts/initialization-diagnostic-test.py
           cp .github/scripts/initialization-diagnostic.py V2/diagnostic-init.py
           python3 - <<'PY'
           from pathlib import Path
