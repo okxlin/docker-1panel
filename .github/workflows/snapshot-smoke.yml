@@ -47,6 +47,8 @@ jobs:
               tests/ssh_smoke.py tests/ssh_fixture.py \
               tests/supervisor_smoke.py tests/supervisor_fixture.py \
               tests/backup_smoke.py tests/backup_fixture.py
+            python3 -m py_compile V2/initialize-databases.py tests/database_init_test.py
+            python3 -B tests/database_init_test.py
             python3 -B tests/ssh_setup_test.py
             python3 -B tests/backup_check_test.py
           fi
