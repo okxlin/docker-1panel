@@ -63,7 +63,6 @@ COPY --chmod=755 ./backup-check /usr/local/bin/1panel-backup-check
 COPY ./initialize-databases.py /app/initialize-databases.py
 COPY ./supervisord.conf /etc/1panel/supervisord.conf
 
-# Remove the build-time SSH identity and Agent IPC in this same layer. New data regenerates SSH keys at runtime.
 RUN chmod +x /usr/local/bin/entrypoint.sh && \
     chmod +x /app/install-v2.override.sh && \
     if [ -z "$PANELVER" ]; then \
@@ -91,8 +90,11 @@ RUN chmod +x /usr/local/bin/entrypoint.sh && \
     sed -i "s|ORIGINAL_VERSION=.*|ORIGINAL_VERSION=${PANELVER}|g" /app/1pctl && \
     sed -i "s|^PANEL_EDITION=.*|PANEL_EDITION=${PANEL_EDITION}|g" /app/1pctl && \
     chmod +x 1pctl && \
-    bash install-v2.override.sh && \
-    mkdir -p /opt/1panel/tmp /opt/1panel/db /opt/1panel/log && \
+    bash install-v2.override.sh
+
+# Give each platform an independent loopback for concurrent Core startup on port 10086.
+# Remove the build-time SSH identity and Agent IPC in this same layer. New data regenerates SSH keys at runtime.
+RUN --network=none mkdir -p /opt/1panel/tmp /opt/1panel/db /opt/1panel/log && \
     mkdir -p /usr/share/1panel-default && \
     echo "Pre-generating database..." && \
     python3 /app/initialize-databases.py && \
