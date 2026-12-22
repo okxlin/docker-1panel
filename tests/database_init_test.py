@@ -48,8 +48,8 @@ with sqlite3.connect(dbdir / (name + ".db")) as db:
             db.execute("INSERT INTO migrations VALUES ('core-init')")
         else:
             db.execute("CREATE TABLE root_certs (name TEXT, private_key_path TEXT, public_key_path TEXT)")
-            if not config.get("missing_migration"):
-                db.execute("INSERT INTO migrations VALUES ('20250905-init-local-ssh')")
+            for migration in config.get("migrations", ["20250905-init-local-ssh"]):
+                db.execute("INSERT INTO migrations VALUES (?)", (migration,))
             if not config.get("missing_setting"):
                 db.execute("INSERT INTO settings VALUES ('LocalSSHConn', 'fixture')")
 if name == "core" and not config.get("missing_marker"):
@@ -133,6 +133,17 @@ class InitializationContracts(unittest.TestCase):
         self.assertTrue(init.database_ready(self.db / "agent.db", init.AGENT_QUERIES))
         self.assert_children_stopped()
 
+    def test_older_agent_schema_with_migrations_and_listener_is_ready(self):
+        # v2.0.10 records AddTable before opening its Unix listener, without InitLocalSSHConn.
+        # https://github.com/1Panel-dev/1Panel/blob/v2.0.10/agent/init/migration/migrations/init.go
+        self.initialize(agent=self.command("agent", migrations=["20250805-add-table"]))
+        with sqlite3.connect(self.db / "agent.db") as database:
+            self.assertEqual(database.execute("SELECT id FROM migrations").fetchall(),
+                             [("20250805-add-table",)])
+        self.assertTrue(init.database_ready(self.db / "agent.db", init.AGENT_QUERIES))
+        self.assertTrue(Path(self.agent_address).is_socket())
+        self.assert_children_stopped()
+
     def test_readiness_never_creates_missing_database(self):
         missing = self.db / "missing.db"
         self.assertFalse(init.database_ready(missing, init.CORE_QUERIES))
@@ -188,15 +199,22 @@ class InitializationContracts(unittest.TestCase):
         self.assert_children_stopped(("core",))
 
     def test_agent_schema_and_migration_are_required(self):
-        for value in ("missing_schema", "missing_migration", "missing_setting"):
+        cases = {"missing_schema": {"missing_schema": True},
+                 "missing_migration": {"migrations": []},
+                 "missing_setting": {"missing_setting": True}}
+        for value, config in cases.items():
             with self.subTest(value=value):
                 # Each subcase uses a fresh producer/database/Unix-socket boundary.
                 case = InitializationContracts()
                 case.setUp()
                 try:
                     with self.assertRaisesRegex(init.InitializationError, "agent initialization timed out.*migrations"):
-                        case.initialize(agent=case.command("agent", **{value: True}),
+                        case.initialize(agent=case.command("agent", **config),
                                         timeout=0.3, prepared_sync=True)
+                    if value == "missing_migration":
+                        with sqlite3.connect(case.db / "agent.db") as database:
+                            self.assertEqual(database.execute("SELECT id FROM migrations").fetchall(), [])
+                        self.assertTrue(Path(case.agent_address).is_socket())
                     case.assert_children_stopped()
                 finally:
                     case.doCleanups()
