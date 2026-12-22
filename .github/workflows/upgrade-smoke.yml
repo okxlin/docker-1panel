@@ -1,0 +1,64 @@
+name: V2 image upgrade smoke
+
+on:
+  pull_request:
+    paths:
+      - "V2/**"
+      - "tests/upgrade_smoke.py"
+      - "tests/upgrade_fixture.py"
+      - "tests/snapshot_fixture.py"
+      - ".github/workflows/upgrade-smoke.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  upgrade:
+    name: V2 ${{ matrix.edition }} image upgrade
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - edition: cn
+            dockerfile: V2/Dockerfile
+            old_image: moelin/1panel@sha256:f23d9d391f7e95b4d74d3b97f4c94edb4bfb566264bcacd43f1d292007dd53a2
+            old_published_at: "2026-12-18T16:43:19.2706998Z"
+          - edition: global
+            dockerfile: V2/Dockerfile-Global
+            old_image: moelin/1panel@sha256:76fb27e066da8d2f185a7fd37491078225cf0da197d72f0578385142333b187c
+            old_published_at: "2026-12-16T06:58:57.9530731Z"
+    env:
+      EDITION: ${{ matrix.edition }}
+      DOCKERFILE: ${{ matrix.dockerfile }}
+      OLD_IMAGE: ${{ matrix.old_image }}
+      OLD_PUBLISHED_AT: ${{ matrix.old_published_at }}
+      REVISION: ${{ github.sha }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check upgrade scripts
+        run: python3 -m py_compile tests/upgrade_smoke.py tests/upgrade_fixture.py tests/snapshot_fixture.py
+      - name: Pull immutable historical image
+        run: docker pull --platform linux/amd64 "$OLD_IMAGE"
+      - name: Build native replacement image
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker build --pull --platform linux/amd64 \
+            --build-arg PANELVER=v2.6.1 \
+            --label "org.opencontainers.image.revision=$REVISION" \
+            --tag "upgrade-smoke:$EDITION" --file "$DOCKERFILE" V2
+      - name: Upgrade real container with its existing data
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -B tests/upgrade_smoke.py \
+            --old-image "$OLD_IMAGE" --new-image "upgrade-smoke:$EDITION" \
+            --edition "$EDITION" --expected-version v2.6.1 \
+            --expected-revision "$REVISION" --old-published-at "$OLD_PUBLISHED_AT" \
+            --artifacts-dir "$RUNNER_TEMP/upgrade-smoke"
