@@ -12,8 +12,19 @@ permissions:
 
 jobs:
   build:
+    name: V2 ${{ matrix.edition }} five-platform build
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - edition: cn
+            dockerfile: V2/Dockerfile
+          - edition: global
+            dockerfile: V2/Dockerfile-Global
+    env:
+      DOCKERFILE: ${{ matrix.dockerfile }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -36,4 +47,4 @@ jobs:
           docker buildx build --pull --progress=plain \
             --platform linux/amd64,linux/arm64,linux/arm/v7,linux/ppc64le,linux/s390x \
             --build-arg PANELVER=v2.6.1 \
-            --file V2/Dockerfile-Global --output type=cacheonly V2
+            --file "$DOCKERFILE" --output type=cacheonly V2

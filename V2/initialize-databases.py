@@ -20,7 +20,8 @@ CORE_QUERIES = (
 )
 AGENT_QUERIES = (
     "SELECT name, private_key_path, public_key_path FROM root_certs LIMIT 0",
-    "SELECT 1 FROM migrations WHERE id='20250905-init-local-ssh'",
+    # Older V2 releases finish migrations without newer releases' migration IDs.
+    "SELECT 1 FROM migrations LIMIT 1",
     "SELECT 1 FROM settings WHERE key='LocalSSHConn'",
 )
 
